@@ -1,7 +1,7 @@
 # mini-agent
 
 A small personal assistant that runs in your terminal and on Telegram, powered
-by Ollama Cloud. One shared session across both channels, eight tools, streamed
+by Ollama Cloud. One shared session across both channels, nine tools, streamed
 replies, context summarisation and image understanding.
 
 The assistant's name and personality come from `IDENTITY.md`, `SOUL.md` and
@@ -84,12 +84,16 @@ decides relevance must not be buried at the end of it. If a description is
 shortened, `skill_description_truncated` is appended to `.runtime/log.jsonl`
 with the skill name and the original length.
 
+Personal skills are ignored by git (`skills/*` in `.gitignore`). Shipped system
+skills are whitelisted one by one; currently that is `skills/planning/`.
+
 ## Commands
 
 Both channels: `/new` (clear the conversation), `/stop` (stop the running turn),
-`/status`, `/help`. Terminal only: `/exit`. In the terminal, `Ctrl+C` stops a
-running turn. `/stop` also kills a shell command that is already running; the
-process tree is terminated within about a second.
+`/status`, `/help`, and `/plan` (show the current step plan; `/plan clear`
+removes it). Terminal only: `/exit`. In the terminal, `Ctrl+C` stops a running
+turn. `/stop` also kills a shell command that is already running; the process
+tree is terminated within about a second.
 
 Messages from both channels share one session: a Telegram turn is shown in the
 terminal, and both write to the same history. Only one turn runs at a time.
@@ -111,6 +115,7 @@ dropped.
 | `bash` | One fresh process per call, in the working folder; timeout and output caps; `/stop` kills a running command |
 | `web_search` | Ollama hosted web search (up to 10 results) |
 | `read_url` | Fetch a page through Ollama, or download and strip HTML directly |
+| `plan` | Create or update the step checklist shown in the prompt and terminal |
 
 ## Folders
 
@@ -137,8 +142,8 @@ write anywhere. The prompt forbids it and every call is logged.
    the oldest tool results are shortened to a head and tail with a note to re-run
    the tool. The newest results are kept intact. If the API still reports a
    context overflow, the trim is repeated once and the request retried.
-4. Each round sends the full system prompt, the summary and the history, with
-   the eight tool definitions, and streams the reply.
+4. Each round sends the full system prompt, the current plan, the summary and
+   the history, with the nine tool definitions, and streams the reply.
 5. Tool calls are executed in order and their results appended, then the model
    is called again. After 40 rounds a final answer is requested without tools.
 6. The session is written at most once per second while it changes, and flushed
@@ -149,6 +154,23 @@ write anywhere. The prompt forbids it and every call is logged.
 The system prompt is rebuilt on every turn from the identity files, memory, a
 skills index, runtime facts (platform, shell, date, folders) and the operating
 rules. Edits to those files take effect on the next message without a restart.
+
+## Planning
+
+The `plan` tool holds a Markdown checklist (`- [x] done`, `- [>] in progress`,
+`- [ ] pending`). The harness saves it with the session, renders it in the
+terminal whenever it changes, and re-injects it into the system prompt before
+every model call, so it survives trimming, compaction and a restart. Only one
+step can be in progress. When every step is done the plan is cleared
+automatically. `/plan` shows it on both channels.
+
+The planning skill (`skills/planning/SKILL.md`) supplies the method: scope,
+explore, write 3–10 verifiable steps, work one at a time, replan when you learn
+something, verify at the end. It also tells the agent to write plans that are
+deliverables to `workspace/plans/<name>.md`.
+
+The prompt rules cover tasks where the skill is not consulted: three or more
+steps, or several files, should get a plan.
 
 ## Terminal formatting
 

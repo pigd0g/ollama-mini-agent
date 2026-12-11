@@ -56,6 +56,7 @@ class Session:
     messages: list[dict] = field(default_factory=list)
     summary: str = ""
     prompt_tokens: int = 0
+    plan: dict | None = None
     save_interval: float = 1.0
     _lock: threading.RLock = field(default_factory=threading.RLock, repr=False)
     _dirty: bool = False
@@ -84,6 +85,9 @@ class Session:
         tokens = data.get("prompt_tokens")
         if isinstance(tokens, int) and tokens >= 0:
             session.prompt_tokens = tokens
+        plan = data.get("plan")
+        if isinstance(plan, dict):
+            session.plan = plan
         return session
 
     def flush(self) -> None:
@@ -92,6 +96,7 @@ class Session:
             "version": 1,
             "summary": self.summary,
             "prompt_tokens": self.prompt_tokens,
+            "plan": self.plan,
             "messages": self.messages,
         }
         try:
@@ -130,11 +135,18 @@ class Session:
             self._dirty = True
         self._save_if_due()
 
+    def set_plan(self, plan: dict | None) -> None:
+        with self._lock:
+            self.plan = plan
+            self._dirty = True
+        self._save_if_due()
+
     def clear(self) -> None:
         with self._lock:
             self.messages.clear()
             self.summary = ""
             self.prompt_tokens = 0
+            self.plan = None
             self._dirty = True
         self.flush()
         self.journal.record("session_cleared")

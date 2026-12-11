@@ -51,6 +51,8 @@ PALETTE = Theme(
         "term.prompt": "bold #c9a0ff",
         "term.heading": "bold #c9a0ff",
         "term.dim": "dim #7a8694",
+        "term.plan_active": "bold #f0b35a",
+        "term.plan_done": "dim #8ce99a",
     }
 )
 

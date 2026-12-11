@@ -26,7 +26,10 @@ _RULES = """\
    image; use the path if you need to process the file with the shell.
 10. Never repeat secrets. Shell commands run with API keys and tokens removed from the
    environment. The .env file is off-limits: file tools refuse it and commands that name it
-   are blocked. Never try to read or copy it."""
+   are blocked. Never try to read or copy it.
+11. For work that needs three or more steps or touches several files, create a plan with the
+   plan tool and keep it current. One step in progress; mark a step done only after checking
+   its result; finish every step or say exactly what remains."""
 
 
 def _read(path: Path, limit: int = 200_000) -> str:
@@ -47,7 +50,7 @@ class ContextBuilder:
     def __init__(self, cfg: Config) -> None:
         self.cfg = cfg
 
-    def build(self, skills: list[Skill], channel: str) -> str:
+    def build(self, skills: list[Skill], channel: str, plan_block: str = "") -> str:
         cfg = self.cfg
         shell = detect_shell()
 
@@ -88,8 +91,19 @@ class ContextBuilder:
                 "Update it with the file tools when you learn durable facts about the user, "
                 "their projects, preferences or setup. Keep it organised and free of noise."
             ),
-            "# Skills\n\n" + index_block(skills),
-            "# Runtime\n\n" + runtime,
-            "# Operating rules\n\n" + _RULES,
         ]
+        if plan_block.strip():
+            parts.append(
+                "# Current plan\n\n"
+                f"{plan_block.strip()}\n\n"
+                "Keep this plan current with the plan tool: one step in progress, and mark "
+                "a step done only after checking its result."
+            )
+        parts.extend(
+            [
+                "# Skills\n\n" + index_block(skills),
+                "# Runtime\n\n" + runtime,
+                "# Operating rules\n\n" + _RULES,
+            ]
+        )
         return "\n\n---\n\n".join(part.strip() for part in parts if part.strip())

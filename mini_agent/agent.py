@@ -18,6 +18,7 @@ from .llm import ChatResult, LLM, LLMCancelled, is_context_overflow
 from .session import Session, repair
 from .skills import Skill, discover
 from .tools.base import ToolRunner
+from .tools.plan import PlanState, render_prompt_block
 
 _FINAL_NUDGE = (
     "You have reached the tool-call limit for this message. "
@@ -63,6 +64,13 @@ class Agent:
         self._last_call: tuple[str, str] | None = None
         self._image_cache: dict[str, bytes] = {}
 
+        restored = PlanState.from_dict(session.plan) if session.plan else None
+        if restored is not None and restored.complete:
+            restored = None
+            session.set_plan(None)
+        runner.ctx.plan = restored
+        runner.ctx.on_plan_change = self._store_plan
+
     # -- state -------------------------------------------------------
     def new_session(self) -> None:
         self.cancel.set()
@@ -75,6 +83,7 @@ class Agent:
         try:
             self.session.clear()
             self.runner.reset()
+            self.runner.ctx.plan = None
             self._image_cache.clear()
             self._last_call = None
             self.cancel.clear()
@@ -94,16 +103,50 @@ class Agent:
         summary = f"{len(session.summary)} chars" if session.summary else "none"
         uptime = int(time.monotonic() - self.started_at)
         telegram = "on" if self.cfg.telegram_enabled else "off"
+        plan = self.runner.ctx.plan
+        plan_line = f"{plan.done}/{plan.total} steps done" if plan is not None else "none"
         return "\n".join(
             [
                 f"model: {self.cfg.model}",
                 f"workspace: {self.cfg.workspace_dir}",
                 f"session: {session.count()} messages · last prompt {session.prompt_tokens} tokens · summary {summary}",
                 f"skills: {len(discover(self.cfg.skills_dir, self.journal))} · tools: {len(self.runner.tools)}",
+                f"plan: {plan_line}",
                 f"telegram: {telegram} · uptime: {uptime // 3600}h {(uptime % 3600) // 60}m",
                 f"compaction at {self.cfg.compact_at_tokens} prompt tokens",
             ]
         )
+
+    # -- plan ---------------------------------------------------------
+    def _store_plan(self, plan: PlanState | None) -> None:
+        self.session.set_plan(plan.to_dict() if plan is not None else None)
+        if plan is not None:
+            self.journal.record("plan_updated", done=plan.done, total=plan.total)
+
+    def _complete_plan(self, reply: Reply) -> None:
+        plan = self.runner.ctx.plan
+        if plan is None or not plan.complete:
+            return
+        reply.note(f"plan complete: {plan.total} step(s)")
+        self.journal.record("plan_completed", steps=plan.total)
+        self.runner.ctx.plan = None
+        self.session.set_plan(None)
+
+    def plan_text(self) -> str:
+        plan = self.runner.ctx.plan
+        if plan is None or not plan.items:
+            return "No plan."
+        lines = [plan.checklist(), "", plan.summary()]
+        if plan.note:
+            lines.append(f"note: {plan.note}")
+        return "\n".join(lines)
+
+    def clear_plan(self) -> None:
+        if self.runner.ctx.plan is None:
+            return
+        self.runner.ctx.plan = None
+        self.session.set_plan(None)
+        self.journal.record("plan_cleared")
 
     # -- entry point -------------------------------------------------
     def submit(self, text: str, images: list[str], origin: str, reply: Reply) -> None:
@@ -183,6 +226,7 @@ class Agent:
                 continue
             self.session.append({"role": "assistant", "content": result.content})
             reply.finish(result.content)
+            self._complete_plan(reply)
             self.journal.record(
                 "turn",
                 origin=origin,
@@ -196,6 +240,7 @@ class Agent:
         result = self._ask(origin, skills, reply, extra_user=_FINAL_NUDGE, tools=False)
         self.session.append({"role": "assistant", "content": result.content})
         reply.finish(result.content)
+        self._complete_plan(reply)
         self.journal.record(
             "turn",
             origin=origin,
@@ -284,9 +329,13 @@ class Agent:
                 text, ok, elapsed = outcome.text, outcome.ok, outcome.elapsed
 
             self._append_tool_result(call, text)
-            reply.note(
-                f"{_summarise_call(name, args)} · {'ok' if ok else 'failed'} · {elapsed:.1f}s"
-            )
+            plan = self.runner.ctx.plan
+            if name == "plan" and ok and plan is not None and plan.items:
+                reply.plan(plan.checklist(), plan.summary())
+            else:
+                reply.note(
+                    f"{_summarise_call(name, args)} · {'ok' if ok else 'failed'} · {elapsed:.1f}s"
+                )
 
     def _append_tool_result(self, call: dict[str, Any], content: str) -> None:
         function = call.get("function") or {}
@@ -320,7 +369,12 @@ class Agent:
         self, origin: str, skills: list[Skill], extra_user: str | None = None
     ) -> list[dict[str, Any]]:
         messages: list[dict[str, Any]] = [
-            {"role": "system", "content": self.context.build(skills, origin)}
+            {
+                "role": "system",
+                "content": self.context.build(
+                    skills, origin, plan_block=render_prompt_block(self.runner.ctx.plan)
+                ),
+            }
         ]
         if self.session.summary:
             messages.append(

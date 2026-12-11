@@ -21,6 +21,9 @@ class Reply:
     def note(self, text: str) -> None:
         pass
 
+    def plan(self, checklist: str, summary: str) -> None:
+        self.note(summary)
+
     def finish(self, text: str) -> None:
         pass
 
@@ -53,6 +56,10 @@ class FanoutReply(Reply):
     def note(self, text: str) -> None:
         for reply in self.replies:
             reply.note(text)
+
+    def plan(self, checklist: str, summary: str) -> None:
+        for reply in self.replies:
+            reply.plan(checklist, summary)
 
     def finish(self, text: str) -> None:
         for reply in self.replies:

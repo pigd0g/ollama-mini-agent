@@ -4,6 +4,15 @@
 __pycache__/
 *.pyc
 .pytest_cache/
-workspace/inbox/
-skills/
-workspace/
+
+workspace/*
+# Received images are inputs, not source.
+!workspace/inbox/
+# MEMORY.md is deliberately tracked: the template plus the user's notes.
+!workspace/MEMORY.md
+
+# Personal skills stay local. System skills that belong to the project are
+# whitelisted one by one.
+skills/*
+!skills/planning/
+!skills/planning/**

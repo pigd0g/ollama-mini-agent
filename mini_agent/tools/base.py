@@ -97,6 +97,8 @@ class ToolContext:
     client: Any = None
     shell: Any = None
     cancel: Any = None
+    plan: Any = None
+    on_plan_change: Any = None
     read_files: dict[str, tuple[int, int]] = field(default_factory=dict)
     lock: threading.RLock = field(default_factory=threading.RLock)
 

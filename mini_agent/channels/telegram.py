@@ -29,6 +29,7 @@ Send a message and it is answered here and in the terminal, in the same session.
 
 /new     start a new session (clears the conversation)
 /stop    stop the turn that is running
+/plan    show the current plan; /plan clear removes it
 /status  model, session and workspace details
 /help    this list
 
@@ -460,7 +461,9 @@ class TelegramChannel:
                         "Ask the owner to add it to TELEGRAM_ALLOW_FROM.",
                     )
                 return
-            self._handle_command(chat_id, command)
+            parts = text.split(maxsplit=1)
+            rest = parts[1].strip() if len(parts) > 1 else ""
+            self._handle_command(chat_id, command, rest)
             return
 
         if not allowed:
@@ -481,7 +484,7 @@ class TelegramChannel:
         else:
             self.send_message(chat_id, "I can only read text and images.")
 
-    def _handle_command(self, chat_id: int, command: str) -> None:
+    def _handle_command(self, chat_id: int, command: str, rest: str = "") -> None:
         if command == "/start":
             name = display_name(self.cfg.project_dir)
             self.send_message(
@@ -499,6 +502,14 @@ class TelegramChannel:
             dropped = self._clear_queue()
             suffix = f" Dropped {dropped} queued message(s)." if dropped else ""
             self.send_message(chat_id, "Stopped." + suffix)
+        elif command == "/plan":
+            if rest.lower() in {"clear", "reset"}:
+                self.agent.clear_plan()
+                self.send_message(chat_id, "Plan cleared.")
+            elif rest:
+                self.send_message(chat_id, "Usage: /plan or /plan clear")
+            else:
+                self.send_message(chat_id, self.agent.plan_text()[:TELEGRAM_LIMIT])
         elif command == "/status":
             self.send_message(chat_id, self.agent.status_text()[:TELEGRAM_LIMIT])
         else:

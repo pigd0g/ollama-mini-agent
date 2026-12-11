@@ -30,6 +30,19 @@ class TerminalReply(Reply):
     def note(self, text: str) -> None:
         self.stream.note(f"[{text}]")
 
+    def plan(self, checklist: str, summary: str) -> None:
+        self.stream.end()
+        self.console.print(Text("plan", style="term.heading"))
+        for line in checklist.splitlines():
+            if line.startswith("- [x]"):
+                style = "term.plan_done"
+            elif line.startswith("- [>]"):
+                style = "term.plan_active"
+            else:
+                style = "markdown.body"
+            self.console.print(Text("  " + line, style=style))
+        self.console.print(Text("  " + summary, style="term.note"))
+
     def finish(self, text: str) -> None:
         self.stream.finish(text)
 
@@ -68,6 +81,9 @@ class TerminalMirror(Reply):
 
     def note(self, text: str) -> None:
         self.stream.note(f"[{self.origin}] {text}")
+
+    def plan(self, checklist: str, summary: str) -> None:
+        self.stream.note(f"[{self.origin}] {summary}")
 
     def finish(self, text: str) -> None:
         self.stream.finish(text)
@@ -127,7 +143,9 @@ class TerminalChannel:
 
     # -- commands ----------------------------------------------------
     def _command(self, line: str) -> bool:
-        command = line.split(maxsplit=1)[0].lower()
+        parts = line.split(maxsplit=1)
+        command = parts[0].lower()
+        rest = parts[1].strip() if len(parts) > 1 else ""
         if command in {"/exit", "/quit"}:
             return False
         if command == "/help":
@@ -137,6 +155,8 @@ class TerminalChannel:
                     "start a new session (clears the conversation)\n",
                     ("/stop    ", "term.heading"),
                     "stop the turn that is running\n",
+                    ("/plan    ", "term.heading"),
+                    "show the current plan; /plan clear removes it\n",
                     ("/status  ", "term.heading"),
                     "model, session and workspace details\n",
                     ("/exit    ", "term.heading"),
@@ -150,6 +170,14 @@ class TerminalChannel:
         elif command == "/stop":
             self.agent.cancel.set()
             self.console.print(Text("Stopping.", style="term.note"))
+        elif command == "/plan":
+            if rest.lower() in {"clear", "reset"}:
+                self.agent.clear_plan()
+                self.console.print(Text("Plan cleared.", style="term.note"))
+            elif rest:
+                self.console.print(Text("Usage: /plan or /plan clear", style="term.error"))
+            else:
+                self.console.print(Text(self.agent.plan_text(), style="markdown.body"))
         elif command == "/status":
             self.console.print(Text(self.agent.status_text(), style="markdown.body"))
         else:
