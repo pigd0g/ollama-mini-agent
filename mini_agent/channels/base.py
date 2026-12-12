@@ -21,6 +21,15 @@ class Reply:
     def note(self, text: str) -> None:
         pass
 
+    def tool_started(self, name: str, detail: str) -> None:
+        pass
+
+    def cancelled(self) -> None:
+        self.note("cancelled")
+
+    def cleanup(self) -> None:
+        pass
+
     def plan(self, checklist: str, summary: str) -> None:
         self.note(summary)
 
@@ -56,6 +65,18 @@ class FanoutReply(Reply):
     def note(self, text: str) -> None:
         for reply in self.replies:
             reply.note(text)
+
+    def tool_started(self, name: str, detail: str) -> None:
+        for reply in self.replies:
+            reply.tool_started(name, detail)
+
+    def cancelled(self) -> None:
+        for reply in self.replies:
+            reply.cancelled()
+
+    def cleanup(self) -> None:
+        for reply in self.replies:
+            reply.cleanup()
 
     def plan(self, checklist: str, summary: str) -> None:
         for reply in self.replies:

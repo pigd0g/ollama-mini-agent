@@ -106,79 +106,113 @@ def split_text(text: str, limit: int = TELEGRAM_LIMIT) -> list[str]:
     return chunks
 
 
+_TOOL_VERBS = {
+    "bash": "Running a command",
+    "read_file": "Reading a file",
+    "write_file": "Writing a file",
+    "edit_file": "Editing a file",
+    "list_directory": "Listing files",
+    "grep": "Searching files",
+    "web_search": "Searching the web",
+    "read_url": "Reading a page",
+    "plan": "Updating the plan",
+}
+
+
 class TelegramReply(Reply):
-    """Streams into a draft message that is edited in place, then finalises it."""
+    """Progress mode: a temporary working message, then the final answer.
+
+    The status message is created when the first tool starts, edited with the
+    current activity, and deleted just before the final answer is sent. Reply
+    text is not streamed as a draft; the answer is sent whole. This avoids
+    Telegram's edit rate limits and keeps the conversation clean.
+    """
 
     def __init__(self, channel: "TelegramChannel", chat_id: int) -> None:
         self.channel = channel
         self.chat_id = chat_id
-        self._pending = ""
-        self._draft_id: int | None = None
-        self._last_edit = 0.0
-        self._sent = False
+        self._status_id: int | None = None
+        self._status_body = ""
+        self._last_status = 0.0
+        self._started = time.monotonic()
+
+    # -- status message ---------------------------------------------
+    def _body(self, text: str) -> str:
+        elapsed = int(time.monotonic() - self._started)
+        return f"{text} · {elapsed}s"[:TELEGRAM_LIMIT]
+
+    def _set_status(self, text: str, *, throttle: bool = True) -> None:
+        text = " ".join(text.split())[:240]
+        if self._status_id is None:
+            body = self._body(text)
+            message_id = self.channel.send_message(self.chat_id, body, wait=False)
+            if message_id is None:
+                return
+            self._status_id = message_id
+            self._status_body = body
+            self._last_status = time.monotonic()
+            self.channel.track_status(self.chat_id, message_id)
+            return
+
+        now = time.monotonic()
+        if throttle and now - self._last_status < 1.0:
+            return
+        body = self._body(text)
+        if body == self._status_body:
+            return
+        self._last_status = now
+        if self.channel.edit_message(
+            self.chat_id, self._status_id, body, wait=False
+        ):
+            self._status_body = body
+
+    def _delete_status(self) -> None:
+        if self._status_id is None:
+            return
+        message_id = self._status_id
+        self._status_id = None
+        self.channel.delete_message(self.chat_id, message_id)
+        self.channel.untrack_status(self.chat_id, message_id)
+
+    # -- turn events ------------------------------------------------
+    def begin_round(self) -> None:
+        if self._status_id is not None:
+            self._set_status("Working… · Thinking")
+
+    def tool_started(self, name: str, detail: str) -> None:
+        label = _TOOL_VERBS.get(name, name or "tool")
+        text = f"Working… · {label}"
+        if detail:
+            text += f": {detail}"
+        self._set_status(text, throttle=self._status_id is not None)
+
+    def plan(self, checklist: str, summary: str) -> None:
+        if self._status_id is not None:
+            self._set_status(f"Working… · Plan {summary}", throttle=False)
 
     def delta(self, text: str) -> None:
-        self._pending += text
-        if len(self._pending) > TELEGRAM_LIMIT:
-            self._flush_ready()
-        elif time.monotonic() - self._last_edit >= 2.0:
-            self._update_draft()
-
-    def _update_draft(self) -> None:
-        if not self._pending.strip():
-            return
-        text = self._pending[:TELEGRAM_LIMIT]
-        if self._draft_id is None:
-            message_id = self.channel.send_message(self.chat_id, text)
-            self._draft_id = message_id
-        else:
-            self.channel.edit_message(self.chat_id, self._draft_id, text)
-        self._last_edit = time.monotonic()
-        self._sent = True
-
-    def _flush_ready(self) -> None:
-        while len(self._pending) > TELEGRAM_LIMIT:
-            head, self._pending = take_chunk(self._pending)
-            self._deliver(head)
-
-    def _deliver(self, chunk: str) -> None:
-        if self._draft_id is not None:
-            if self.channel.edit_message(self.chat_id, self._draft_id, chunk):
-                self._draft_id = None
-                self._sent = True
-                return
-            self._draft_id = None
-        self.channel.send_message(self.chat_id, chunk)
-        self._sent = True
-
-    def _finalize(self) -> None:
-        pending = self._pending
-        self._pending = ""
-        if not pending.strip():
-            self._draft_id = None
-            return
-        while len(pending) > TELEGRAM_LIMIT:
-            head, pending = take_chunk(pending)
-            self._deliver(head)
-        if pending:
-            self._deliver(pending)
-
-    def begin_round(self) -> None:
         pass
 
     def end_round(self) -> None:
-        self._finalize()
+        pass
+
+    def note(self, text: str) -> None:
+        pass
 
     def finish(self, text: str) -> None:
-        if self._pending.strip() or self._draft_id is not None:
-            self._finalize()
-        elif text.strip() and not self._sent:
-            for chunk in split_text(text):
-                self.channel.send_message(self.chat_id, chunk)
+        self._delete_status()
+        for chunk in split_text(text):
+            self.channel.send_message(self.chat_id, chunk)
+
+    def cancelled(self) -> None:
+        self._delete_status()
 
     def fail(self, text: str) -> None:
-        self._finalize()
+        self._delete_status()
         self.channel.send_message(self.chat_id, f"[error] {text}"[:TELEGRAM_LIMIT])
+
+    def cleanup(self) -> None:
+        self._delete_status()
 
 
 class TelegramChannel:
@@ -199,6 +233,8 @@ class TelegramChannel:
         self._offset = self._load_offset()
         self._albums: dict[str, _Album] = {}
         self._album_lock = threading.Lock()
+        self._status_lock = threading.Lock()
+        self._statuses: set[tuple[int, int]] = set()
 
     # -- persisted update offset -------------------------------------
     def _load_offset(self) -> int:
@@ -237,6 +273,7 @@ class TelegramChannel:
             for album in self._albums.values():
                 album.timer.cancel()
             self._albums.clear()
+        self.delete_all_statuses()
         self._notify_queued_on_shutdown()
         for thread in self._threads:
             thread.join(timeout=3)
@@ -288,7 +325,7 @@ class TelegramChannel:
             return True
         return False
 
-    def send_message(self, chat_id: int, text: str) -> int | None:
+    def send_message(self, chat_id: int, text: str, *, wait: bool = True) -> int | None:
         text = text[:TELEGRAM_LIMIT]
         if not text.strip():
             return None
@@ -298,6 +335,9 @@ class TelegramChannel:
             )
             return int((result or {}).get("message_id") or 0) or None
         except TelegramError as error:
+            if error.retry_after is not None and not wait:
+                self.journal.record("telegram_send_skipped", error=error.description)
+                return None
             if self._retry_pause(error):
                 try:
                     result = self._call(
@@ -314,7 +354,9 @@ class TelegramChannel:
                 self.journal.record("telegram_send_failed", error=error.description)
             return None
 
-    def edit_message(self, chat_id: int, message_id: int, text: str) -> bool:
+    def edit_message(
+        self, chat_id: int, message_id: int, text: str, *, wait: bool = True
+    ) -> bool:
         text = text[:TELEGRAM_LIMIT]
         if not text.strip():
             return False
@@ -330,6 +372,9 @@ class TelegramChannel:
         except TelegramError as error:
             if error.status == 400 and "message is not modified" in error.description:
                 return True
+            if error.retry_after is not None and not wait:
+                self.journal.record("telegram_edit_skipped", error=error.description)
+                return False
             if self._retry_pause(error):
                 try:
                     self._call(
@@ -343,6 +388,27 @@ class TelegramChannel:
                 except TelegramError:
                     return False
             self.journal.record("telegram_edit_failed", error=error.description)
+            return False
+
+    def delete_message(self, chat_id: int, message_id: int) -> bool:
+        try:
+            self._call("deleteMessage", chat_id=chat_id, message_id=message_id)
+            return True
+        except TelegramError as error:
+            description = error.description.lower()
+            if error.status == 400 and (
+                "not found" in description or "can't be deleted" in description
+            ):
+                return True
+            if self._retry_pause(error):
+                try:
+                    self._call(
+                        "deleteMessage", chat_id=chat_id, message_id=message_id
+                    )
+                    return True
+                except TelegramError:
+                    return False
+            self.journal.record("telegram_delete_failed", error=error.description)
             return False
 
     def _chat_action(self, chat_id: int) -> None:
@@ -377,6 +443,22 @@ class TelegramChannel:
                 return dropped
             self._queue.task_done()
             dropped += 1
+
+    # -- temporary status messages ----------------------------------
+    def track_status(self, chat_id: int, message_id: int) -> None:
+        with self._status_lock:
+            self._statuses.add((chat_id, message_id))
+
+    def untrack_status(self, chat_id: int, message_id: int) -> None:
+        with self._status_lock:
+            self._statuses.discard((chat_id, message_id))
+
+    def delete_all_statuses(self) -> None:
+        with self._status_lock:
+            statuses = sorted(self._statuses)
+            self._statuses.clear()
+        for chat_id, message_id in statuses:
+            self.delete_message(chat_id, message_id)
 
     # -- polling -----------------------------------------------------
     def _poll_loop(self) -> None:
@@ -599,6 +681,7 @@ class TelegramChannel:
                 turn = self._queue.get(timeout=0.5)
             except queue.Empty:
                 continue
+            reply: TelegramReply | None = None
             try:
                 if self.agent.busy:
                     self.send_message(turn.chat_id, "Queued behind the current turn.")
@@ -630,4 +713,6 @@ class TelegramChannel:
                     turn.chat_id, f"Something went wrong: {type(error).__name__}"
                 )
             finally:
+                if reply is not None:
+                    reply.cleanup()
                 self._queue.task_done()

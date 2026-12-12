@@ -26,17 +26,22 @@ _FINAL_NUDGE = (
 )
 
 
-def _summarise_call(name: str, args: Any) -> str:
-    value: object = args
+def _call_detail(name: str, args: Any) -> str:
+    value: object = ""
     if isinstance(args, dict):
         for key in ("command", "file_path", "path", "query", "url", "pattern"):
             if key in args:
                 value = args[key]
                 break
     text = " ".join(str(value or "").split())
-    if len(text) > 90:
-        text = text[:90] + "…"
-    return f"{name}: {text}" if text else name
+    if len(text) > 120:
+        text = text[:120] + "…"
+    return text
+
+
+def _summarise_call(name: str, args: Any) -> str:
+    detail = _call_detail(name, args)
+    return f"{name}: {detail}" if detail else name
 
 
 class Agent:
@@ -176,13 +181,13 @@ class Agent:
                 note = "[Cancelled by the user.]"
                 content = f"{partial}\n\n{note}" if partial else note
                 self.session.append({"role": "assistant", "content": content})
-                reply.note("cancelled")
+                reply.cancelled()
             except KeyboardInterrupt:
                 self.cancel.set()
                 self.session.append(
                     {"role": "assistant", "content": "[Cancelled by the user.]"}
                 )
-                reply.note("cancelled")
+                reply.cancelled()
             except Exception as error:
                 self.journal.record(
                     "turn_failed", origin=origin, error=f"{type(error).__name__}: {error}"
@@ -325,6 +330,7 @@ class Agent:
                 ok, elapsed = False, 0.0
             else:
                 self._last_call = key
+                reply.tool_started(name, _call_detail(name, args))
                 outcome = self.runner.run(name, args, cancel=self.cancel)
                 text, ok, elapsed = outcome.text, outcome.ok, outcome.elapsed
 

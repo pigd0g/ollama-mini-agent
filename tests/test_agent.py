@@ -18,12 +18,16 @@ class Recorder(Reply):
         self.finished = ""
         self.notes: list[str] = []
         self.errors: list[str] = []
+        self.tool_starts: list[tuple[str, str]] = []
 
     def delta(self, text: str) -> None:
         self.text += text
 
     def note(self, text: str) -> None:
         self.notes.append(text)
+
+    def tool_started(self, name: str, detail: str) -> None:
+        self.tool_starts.append((name, detail))
 
     def finish(self, text: str) -> None:
         self.finished = text
@@ -101,6 +105,7 @@ def test_tool_round(project: Config, journal: Journal) -> None:
     assert agent.session.messages[1]["thinking"] == "need the file"
     assert "hello file" in agent.session.messages[2]["content"]
     assert recorder.finished == "Done"
+    assert recorder.tool_starts == [("read_file", "x.txt")]
     assert any("read_file" in note for note in recorder.notes)
     assert agent.session.prompt_tokens == 42
     assert llm.calls[0]["tools"] is not None and llm.calls[1]["tools"] is not None

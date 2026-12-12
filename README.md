@@ -204,8 +204,11 @@ layout is printed without colours. Telegram replies stay plain text.
 - Text, photos and image files. Albums are combined into one message (up to four
   images); a caption becomes the message text.
 - Replies are plain text, split below 4000 characters without breaking code
-  fences. While the reply streams, a draft message is edited in place every two
-  seconds. If Telegram rate-limits the edits, the finished reply is sent once.
+  fences. While tools run, a temporary status message is created and edited with
+  the current activity, for example "Working… · Searching files: API_KEY". It is
+  deleted just before the final answer is sent; the answer is sent whole rather
+  than streamed as a draft. The native typing indicator is shown while the turn
+  starts.
 - Images are downloaded, resized to at most 2048 px on the long side and saved
   in `workspace/inbox/`. They are sent to the model as image input, and the
   saved path is included in the message so the assistant can process the file
