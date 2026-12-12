@@ -91,9 +91,9 @@ skills are whitelisted one by one; currently that is `skills/planning/`.
 
 Both channels: `/new` (clear the conversation), `/stop` (stop the running turn),
 `/status`, `/help`, and `/plan` (show the current step plan; `/plan clear`
-removes it). Terminal only: `/exit`. In the terminal, `Ctrl+C` stops a running
-turn. `/stop` also kills a shell command that is already running; the process
-tree is terminated within about a second.
+removes it). Terminal only: `/exit` and `/paste`. In the terminal, `Ctrl+C`
+stops a running turn. `/stop` also kills a shell command that is already
+running; the process tree is terminated within about a second.
 
 Messages from both channels share one session: a Telegram turn is shown in the
 terminal, and both write to the same history. Only one turn runs at a time.
@@ -102,6 +102,17 @@ dropped with a reply). A terminal message waits for the running turn with a
 notice; `Ctrl+C` or `/stop` cancels that turn and the typed message then runs.
 `/stop` and `/new` also clear the Telegram queue and say how many messages were
 dropped.
+
+## Terminal input
+
+- Paste multi-line text directly, then press Enter. Bracketed paste keeps the
+  whole block in the editor and sends it as one message.
+- `Alt+Enter` inserts a newline while composing.
+- On terminals without bracketed paste, type `/paste`, paste, then finish with a
+  line containing only `.`.
+- Up and down browse this session's input history.
+- A multi-line block is always treated as a message, even if its first line
+  starts with `/`.
 
 ## Tools
 

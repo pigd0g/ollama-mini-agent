@@ -13,6 +13,7 @@ class FakeAgent:
     def __init__(self) -> None:
         self.cancel = threading.Event()
         self.calls: list[str] = []
+        self.submits: list[tuple[str, list[str], str]] = []
         self.session = SimpleNamespace(count=lambda: 0)
 
     def new_session(self) -> None:
@@ -21,8 +22,28 @@ class FakeAgent:
     def status_text(self) -> str:
         return "status-line"
 
-    def submit(self, *args, **kwargs) -> None:
+    def plan_text(self) -> str:
+        return "- [x] one\n- [ ] two\n\n1 of 2 steps done"
+
+    def clear_plan(self) -> None:
+        self.calls.append("clear-plan")
+
+    def submit(self, text, images, origin, reply) -> None:
         self.calls.append("submit")
+        self.submits.append((text, images, origin))
+
+
+class ScriptedReader:
+    def __init__(self, values: list[object]) -> None:
+        self.values = list(values)
+
+    def __call__(self) -> str:
+        if not self.values:
+            raise EOFError
+        value = self.values.pop(0)
+        if isinstance(value, BaseException):
+            raise value
+        return str(value)
 
 
 def _channel(project: Config, width: int = 70) -> tuple[TerminalChannel, StringIO]:
@@ -101,3 +122,42 @@ def test_banner_shows_identity(project: Config) -> None:
     assert "Test Agent" in text
     assert "mini-agent" in text
     assert str(project.workspace_dir) in text
+    assert "paste multi-line text" in text
+
+
+def test_run_sends_multiline_paste_as_one_message(project: Config) -> None:
+    channel, _ = _channel(project)
+    channel._read_input = ScriptedReader(["line one\nline two", EOFError()])
+
+    channel.run()
+
+    assert channel.agent.submits == [("line one\nline two", [], "terminal")]
+
+
+def test_multiline_paste_is_not_treated_as_a_command(project: Config) -> None:
+    channel, _ = _channel(project)
+    channel._read_input = ScriptedReader(["/new\nsome text", EOFError()])
+
+    channel.run()
+
+    assert "new" not in channel.agent.calls
+    assert channel.agent.submits == [("/new\nsome text", [], "terminal")]
+
+
+def test_paste_command_collects_until_a_dot(project: Config) -> None:
+    channel, _ = _channel(project)
+    channel._read_input = ScriptedReader(["line one", "line two", ".", EOFError()])
+
+    assert channel._command("/paste") is True
+
+    assert channel.agent.submits == [("line one\nline two", [], "terminal")]
+
+
+def test_paste_command_can_be_cancelled(project: Config) -> None:
+    channel, buffer = _channel(project)
+    channel._read_input = ScriptedReader([KeyboardInterrupt()])
+
+    assert channel._command("/paste") is True
+
+    assert channel.agent.submits == []
+    assert "paste cancelled" in buffer.getvalue()

@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from typing import Any
+import sys
+from typing import Any, Callable
 
 from rich.console import Console
 from rich.text import Text
@@ -11,6 +12,59 @@ from ..config import Config
 from ..context import display_name
 from ..render import MarkdownStream, build_console
 from .base import Reply
+
+
+class TerminalInput:
+    """Read one submission, keeping bracketed pastes intact.
+
+    Enter submits. Alt+Enter inserts a newline while composing. Pasted text
+    arrives through a bracketed-paste event, so its newlines stay inside the
+    buffer and the whole paste is submitted as one message.
+    """
+
+    def __init__(self) -> None:
+        self._session: Any = None
+        self._patch_stdout: Any = None
+
+    def _build(self, **overrides: Any) -> Any:
+        from prompt_toolkit import PromptSession
+        from prompt_toolkit.formatted_text import FormattedText
+        from prompt_toolkit.key_binding import KeyBindings
+        from prompt_toolkit.styles import Style
+
+        bindings = KeyBindings()
+
+        @bindings.add("enter")
+        def _submit(event: Any) -> None:
+            event.current_buffer.validate_and_handle()
+
+        @bindings.add("escape", "enter")
+        def _newline(event: Any) -> None:
+            event.current_buffer.insert_text("\n")
+
+        options: dict[str, Any] = {
+            "multiline": True,
+            "key_bindings": bindings,
+            "style": Style.from_dict({"prompt": "bold #c9a0ff"}),
+            "prompt_continuation": FormattedText([("class:prompt", "...> ")]),
+        }
+        options.update(overrides)
+        return PromptSession(**options)
+
+    def _ensure(self) -> Any:
+        if self._session is None:
+            from prompt_toolkit.patch_stdout import patch_stdout
+
+            self._session = self._build()
+            self._patch_stdout = patch_stdout
+        return self._session
+
+    def read(self, marker: str = "you>") -> str:
+        session = self._ensure()
+        from prompt_toolkit.formatted_text import FormattedText
+
+        with self._patch_stdout():
+            return session.prompt(FormattedText([("class:prompt", marker + " ")]))
 
 
 class TerminalReply(Reply):
@@ -102,6 +156,7 @@ class TerminalChannel:
         telegram: Any = None,
         model_info: dict[str, Any] | None = None,
         console: Console | None = None,
+        read_input: Callable[[], str] | None = None,
     ) -> None:
         self.cfg = cfg
         self.agent = agent
@@ -109,6 +164,16 @@ class TerminalChannel:
         self.model_info = model_info or {}
         self.console = console or build_console()
         self.mirror = TerminalMirror(self.console, "telegram")
+        self._read_input = read_input
+        self._terminal_input = TerminalInput()
+
+    def _read_line(self, continuation: bool = False) -> str:
+        if self._read_input is not None:
+            return self._read_input()
+        marker = "...>" if continuation else "you>"
+        if not sys.stdin.isatty():
+            return self.console.input(f"[term.prompt]{marker}[/] ")
+        return self._terminal_input.read(marker)
 
     # -- output helpers ----------------------------------------------
     def once_reply(self) -> TerminalReply:
@@ -139,6 +204,12 @@ class TerminalChannel:
             )
         )
         self.console.print(Text("  /help for commands · /exit to quit", style="term.dim"))
+        self.console.print(
+            Text(
+                "  paste multi-line text, then Enter · Alt+Enter adds a line",
+                style="term.dim",
+            )
+        )
         self.console.print()
 
     # -- commands ----------------------------------------------------
@@ -157,11 +228,16 @@ class TerminalChannel:
                     "stop the turn that is running\n",
                     ("/plan    ", "term.heading"),
                     "show the current plan; /plan clear removes it\n",
+                    ("/paste   ", "term.heading"),
+                    "send a multi-line paste on terminals without bracketed paste\n",
                     ("/status  ", "term.heading"),
                     "model, session and workspace details\n",
                     ("/exit    ", "term.heading"),
                     "quit\n",
-                    "Ctrl+C cancels the running turn. Images can be sent through Telegram.",
+                    "Paste multi-line text, then Enter to send it as one message. "
+                    "Alt+Enter adds a line while composing. In /paste, finish with a "
+                    "line containing only '.'. Ctrl+C cancels the running turn. "
+                    "Images can be sent through Telegram.",
                 )
             )
         elif command == "/new":
@@ -178,18 +254,50 @@ class TerminalChannel:
                 self.console.print(Text("Usage: /plan or /plan clear", style="term.error"))
             else:
                 self.console.print(Text(self.agent.plan_text(), style="markdown.body"))
+        elif command == "/paste":
+            self._read_paste()
         elif command == "/status":
             self.console.print(Text(self.agent.status_text(), style="markdown.body"))
         else:
             self.console.print(Text(f"Unknown command {command!r}. Try /help.", style="term.error"))
         return True
 
+    def _read_paste(self) -> None:
+        """Collect lines until a lone '.', then send them as one message."""
+        self.console.print(
+            Text("Paste now. Finish with a line containing only '.'", style="term.note")
+        )
+        lines: list[str] = []
+        while True:
+            try:
+                line = self._read_line(continuation=True)
+            except KeyboardInterrupt:
+                self.console.print(Text("[paste cancelled]", style="term.note"))
+                return
+            except EOFError:
+                break
+            if line.strip() == ".":
+                break
+            lines.append(line)
+        text = "\n".join(lines).strip("\n")
+        if not text.strip():
+            self.console.print(Text("[nothing to send]", style="term.note"))
+            return
+        self.console.print(
+            Text(f"[sending {len(lines)} line(s) as one message]", style="term.note")
+        )
+        try:
+            self.agent.submit(text, [], "terminal", TerminalReply(self.console))
+        except KeyboardInterrupt:
+            self.agent.cancel.set()
+            self.console.print(Text("[cancelled]", style="term.note"))
+
     # -- loop --------------------------------------------------------
     def run(self) -> None:
         self._banner()
         while True:
             try:
-                raw = self.console.input("[term.prompt]you>[/] ")
+                raw = self._read_line()
             except KeyboardInterrupt:
                 if self.agent.busy:
                     self.agent.cancel.set()
@@ -206,7 +314,7 @@ class TerminalChannel:
             line = raw.strip()
             if not line:
                 continue
-            if line.startswith("/"):
+            if line.startswith("/") and "\n" not in line:
                 if not self._command(line):
                     return
                 continue
