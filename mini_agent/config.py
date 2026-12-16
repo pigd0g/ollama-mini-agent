@@ -59,7 +59,7 @@ INT_SETTINGS = (
     "image_max_bytes",
     "tool_output_limit",
 )
-BOOL_SETTINGS = ("allow_private_urls",)
+BOOL_SETTINGS = ("allow_private_urls", "restrict_project_writes")
 
 
 class ConfigError(RuntimeError):
@@ -160,6 +160,7 @@ class Config:
     telegram_allow_from: tuple[str, ...] = ()
     secret_values: tuple[str, ...] = ()
     allow_private_urls: bool = False
+    restrict_project_writes: bool = True
 
     max_rounds: int = 40
     bash_timeout: int = 120

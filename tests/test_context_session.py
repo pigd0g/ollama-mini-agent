@@ -34,6 +34,18 @@ def test_context_telegram_is_plain_text(project: Config) -> None:
     assert "Plain text only" in prompt
 
 
+def test_context_write_rule_follows_restriction(project: Config) -> None:
+    restricted = ContextBuilder(project).build([], "terminal")
+    assert "Never create or edit files in the project folder" in restricted
+    assert "protected from file writes" in restricted
+
+    project.restrict_project_writes = False
+    unrestricted = ContextBuilder(project).build([], "terminal")
+    assert "You may create and edit files in the project folder" in unrestricted
+    assert "Never create or edit files in the project folder" not in unrestricted
+    assert "file writes allowed" in unrestricted
+
+
 def test_display_name(project: Config) -> None:
     assert display_name(project.project_dir) == "Test Agent"
 

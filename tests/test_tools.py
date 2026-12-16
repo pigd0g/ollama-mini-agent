@@ -83,6 +83,43 @@ def test_write_blocked_inside_project(runner: ToolRunner, project: Config) -> No
     assert "[blocked]" in result.text
     assert "Test Agent" in (project.project_dir / "IDENTITY.md").read_text(encoding="utf-8")
 
+    read = runner.run("read_file", {"file_path": str(project.project_dir / "IDENTITY.md")})
+    assert read.ok
+    edit = runner.run(
+        "edit_file",
+        {
+            "file_path": str(project.project_dir / "IDENTITY.md"),
+            "old_string": "Test Agent",
+            "new_string": "Nope",
+        },
+    )
+    assert not edit.ok
+    assert "[blocked]" in edit.text
+    assert "Test Agent" in (project.project_dir / "IDENTITY.md").read_text(encoding="utf-8")
+
+
+def test_project_writes_allowed_when_restriction_disabled(
+    runner: ToolRunner, project: Config
+) -> None:
+    project.restrict_project_writes = False
+    target = project.project_dir / "notes.txt"
+    result = runner.run("write_file", {"file_path": str(target), "content": "allowed\n"})
+    assert result.ok
+    assert target.read_text(encoding="utf-8") == "allowed\n"
+
+    read = runner.run("read_file", {"file_path": str(project.project_dir / "IDENTITY.md")})
+    assert read.ok
+    edit = runner.run(
+        "edit_file",
+        {
+            "file_path": str(project.project_dir / "IDENTITY.md"),
+            "old_string": "Test Agent",
+            "new_string": "Edited Agent",
+        },
+    )
+    assert edit.ok
+    assert "Edited Agent" in (project.project_dir / "IDENTITY.md").read_text(encoding="utf-8")
+
 
 def test_write_allowed_outside_project(runner: ToolRunner, project: Config, tmp_path) -> None:
     outside = tmp_path / "elsewhere" / "note.txt"

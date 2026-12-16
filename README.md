@@ -139,7 +139,8 @@ dropped.
 
 The file tools refuse to create or edit files inside this project folder outside
 `workspace/`, so the code, the identity files, `skills/` and `.runtime/` stay
-untouched. Elsewhere on disk the assistant may write when a task needs it.
+untouched. Set `MINI_AGENT_RESTRICT_PROJECT_WRITES=false` to lift that boundary.
+Elsewhere on disk the assistant may write when a task needs it.
 Shell commands are not sandboxed: a command with an absolute path can still
 write anywhere. The prompt forbids it and every call is logged.
 
@@ -303,5 +304,6 @@ startup. The most useful ones:
 | `MINI_AGENT_READ_URL_LIMIT` | 50,000 | Characters returned by `read_url` |
 | `MINI_AGENT_IMAGE_MAX_SIDE` / `_MAX_COUNT` / `_CONTEXT_COUNT` / `_MAX_BYTES` | 2048 / 4 / 8 / 20 MB | Image limits |
 | `MINI_AGENT_ALLOW_PRIVATE_URLS` | false | Allow `read_url` to fetch private addresses |
+| `MINI_AGENT_RESTRICT_PROJECT_WRITES` | true | Refuse `write_file` / `edit_file` inside the project folder outside `workspace/` |
 | `MINI_AGENT_THINK` | model default | `true`, `false`, or `low` / `high` / `max` |
 | `MINI_AGENT_HOME` | package folder | Project folder to use |

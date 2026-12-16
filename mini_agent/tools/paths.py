@@ -46,10 +46,15 @@ def write_path(cfg: Config, raw: str) -> Path:
         raise ToolError(
             "[blocked] .env holds credentials. Edit it yourself in a terminal."
         )
-    if is_within(path, cfg.project_dir) and not is_within(path, cfg.workspace_dir):
+    if (
+        cfg.restrict_project_writes
+        and is_within(path, cfg.project_dir)
+        and not is_within(path, cfg.workspace_dir)
+    ):
         raise ToolError(
             f"[blocked] {path} is inside the project folder. "
-            f"Create and edit files in the working folder ({cfg.workspace_dir}) instead."
+            f"Create and edit files in the working folder ({cfg.workspace_dir}) instead. "
+            "Set MINI_AGENT_RESTRICT_PROJECT_WRITES=false to allow writing there."
         )
     return path
 
