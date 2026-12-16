@@ -431,9 +431,11 @@ def test_direct_fetch_body_limit(project, monkeypatch) -> None:
 def test_env_overrides(monkeypatch) -> None:
     monkeypatch.setenv("MINI_AGENT_MAX_ROUNDS", "7")
     monkeypatch.setenv("MINI_AGENT_ALLOW_PRIVATE_URLS", "true")
+    monkeypatch.setenv("MINI_AGENT_RESTRICT_PROJECT_WRITES", "false")
     overrides = env_overrides()
     assert overrides["max_rounds"] == 7
     assert overrides["allow_private_urls"] is True
+    assert overrides["restrict_project_writes"] is False
 
 
 def test_env_overrides_reject_invalid(monkeypatch) -> None:

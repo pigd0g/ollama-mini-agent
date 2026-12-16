@@ -13,8 +13,8 @@ _NAME = re.compile(r"\*\*Name:\*\*\s*([^\n*]+)", re.I)
 
 _RULES = """\
 1. Inspect before you change. Read a file before editing it and search before assuming.
-2. Put new files in the working folder. Never create or edit files in the project folder
-   outside it. Work elsewhere on disk only when the task requires it.
+2. Put new files in the working folder. {write_rule}
+   Work elsewhere on disk only when the task requires it.
 3. The shell tool starts a fresh process on every call: working folder, environment
    variables and shell state do not persist. Chain steps in one command or use absolute paths.
 4. Use non-interactive flags. A command that waits for input blocks until the timeout.
@@ -71,7 +71,8 @@ class ContextBuilder:
                 f"- Platform: {platform_label()}",
                 f"- Shell: {shell.label} (commands are {shell.label}, not bash)",
                 f"- Working folder: {cfg.workspace_dir}",
-                f"- Project folder: {cfg.project_dir} (protected from file writes)",
+                f"- Project folder: {cfg.project_dir} "
+                f"({'protected from file writes' if cfg.restrict_project_writes else 'file writes allowed'})",
                 f"- Memory file: {cfg.memory_path}",
                 f"- Today: {today_line()}",
                 f"- Model: {cfg.model}",
@@ -79,6 +80,13 @@ class ContextBuilder:
                 "- Sessions persist. /new clears the conversation; the files stay.",
             ]
         )
+
+        write_rule = (
+            "Never create or edit files in the project folder\n   outside it."
+            if cfg.restrict_project_writes
+            else "You may create and edit files in the project folder\n   when the task requires it."
+        )
+        rules = _RULES.format(write_rule=write_rule)
 
         parts = [
             "# IDENTITY.md\n\n" + (identity or "(missing)"),
@@ -103,7 +111,7 @@ class ContextBuilder:
             [
                 "# Skills\n\n" + index_block(skills),
                 "# Runtime\n\n" + runtime,
-                "# Operating rules\n\n" + _RULES,
+                "# Operating rules\n\n" + rules,
             ]
         )
         return "\n\n---\n\n".join(part.strip() for part in parts if part.strip())
